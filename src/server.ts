@@ -113,11 +113,13 @@ export function shared(config: Options): { snapshot(): Snapshot } {
       s.accounts = parsed.accounts.map(account => {
         const candidate = account.index ? old.get(account.key) : undefined
         const prev = candidate?.view.provider === account.view.provider ? candidate : undefined
+        // A changed status or credential stamp (re-login) voids a latched read error and makes the account due now.
+        const changed = !!prev && prev.stamp !== account.stamp && prev.view.activeError !== null
         if (prev) {
           account.view.windows = mergeWindows(prev.view.windows, account.view.windows)
-          account.view.activeError = prev.view.activeError
+          account.view.activeError = changed ? null : prev.view.activeError
         }
-        return { ...account, due: prev?.due ?? start, failures: prev?.failures ?? 0 }
+        return { ...account, due: prev && !changed ? prev.due : start, failures: prev && !changed ? prev.failures : 0 }
       })
       s.observed = Date.now()/1000; s.failures = 0; s.error = parsed.truncated ? "truncated" : null
     } catch (cause) {

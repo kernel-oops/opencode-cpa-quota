@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 
 export type Window = { name: string; used: number; remaining: number; reset: number | null; observed: number; source: "passive" | "active"; duration?: number }
 export type Account = { id: string; label?: string; provider: string; status: "active" | "disabled" | "error" | "pending" | "unknown"; unavailable: boolean; cooling: boolean; retry: number | null; modelCooldowns: number; windows: Window[]; activeError: "unavailable" | "failed" | "credentials" | "rate-limited" | null }
-export type InventoryAccount = { key: string; index?: string; accountID?: string; view: Account }
+export type InventoryAccount = { key: string; index?: string; accountID?: string; stamp: string; view: Account }
 export const object = (v: unknown): Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {}
 export const hash = (v: string) => createHash("sha256").update(v).digest("hex")
 export function text(v: unknown, fallback: string, max = 48): string {
@@ -105,7 +105,9 @@ export function inventory(raw: unknown, now: number): { accounts: InventoryAccou
     const claim = object(accountID).chatgpt_account_id
     const directClaim = object(item.id_token).chatgpt_account_id
     const candidate = claim ?? directClaim
-    const account: InventoryAccount = { key, index, accountID: typeof candidate === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(candidate) ? candidate : undefined,
+    // Changes on re-login or recovery (not on every updated_at tick), so a stale activeError can be dropped.
+    const stamp = [item.status, item.disabled, item.unavailable, item.last_refresh, item.modified].join("|")
+    const account: InventoryAccount = { key, index, stamp, accountID: typeof candidate === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(candidate) ? candidate : undefined,
       view: { id: key, provider, status: item.disabled === true ? "disabled" : status, unavailable: item.unavailable === true, cooling: item.unavailable === true && retry !== null && retry > now, retry, modelCooldowns: cooldowns.filter(c => c.scope === "model" && (epoch(c.retry_at) ?? 0) > now).length, windows: passive(item.quota, now), activeError: index && (provider === "claude" || provider === "codex") ? null : "unavailable" } }
     accounts.push(account)
     const label = emailLabel(item.email)
