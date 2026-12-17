@@ -83,8 +83,10 @@ export function mergeWindows(a: Window[], b: Window[]): Window[] {
 // "fixture@example.invalid" -> "fi@ex"; only [a-z0-9] reaches the TUI, anything malformed gives undefined.
 export function emailLabel(v: unknown): string | undefined {
   if (typeof v !== "string" || v.length > 254 || !/^[^@\s]+@[^@\s]+$/.test(v)) return
-  const [local, domain] = v.toLowerCase().split("@").map(part => part.replace(/[^a-z0-9]/g, "").slice(0,2))
-  return local && domain ? `${local}@${domain}` : undefined
+  const address = v.toLowerCase()
+  const [local, domain] = address.split("@").map(part => part.replace(/[^a-z0-9]/g, "").slice(0,2))
+  const label = local && domain ? `${local}@${domain}` : undefined
+  return label === address ? undefined : label
 }
 export function inventory(raw: unknown, now: number): { accounts: InventoryAccount[]; truncated: boolean } {
   const files = object(raw).files

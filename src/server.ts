@@ -48,7 +48,9 @@ export async function jsonBounded(response: Response, limit: number): Promise<un
   return JSON.parse(Buffer.concat(chunks).toString("utf8"))
 }
 type Entry = InventoryAccount & { due: number; failures: number; attempted?: number; credentialFailedAt?: number }
-type State = { version: 1; config: string; accounts: Entry[]; deferred?: Map<string,number>; observed: number | null; next: number; managementDue: number; failures: number; rejected?: string; error: Snapshot["error"]; flight?: Promise<void> }
+// Keep the symbol stable so older plugins also reject incompatible request budgets.
+const stateVersion = 2
+type State = { version: typeof stateVersion; config: string; accounts: Entry[]; deferred?: Map<string,number>; observed: number | null; next: number; managementDue: number; failures: number; rejected?: string; error: Snapshot["error"]; flight?: Promise<void> }
 const singleton = Symbol.for("opencode-cpa-quota/server-state")
 type Globals = typeof globalThis & { [singleton]?: State }
 const minute = 60_000
@@ -66,9 +68,9 @@ class Failure extends Error {
 export function shared(config: Options): { snapshot(): Snapshot } {
   const global = globalThis as Globals, signature = hash(JSON.stringify(config))
   let state = global[singleton]
-  if (!state) global[singleton] = state = { version: 1, config: signature, accounts: [], observed: null, next: 0, managementDue: 0, failures: 0, error: null }
+  if (!state) global[singleton] = state = { version: stateVersion, config: signature, accounts: [], observed: null, next: 0, managementDue: 0, failures: 0, error: null }
   // Never create a second owner for an incompatible hot reload or conflicting project options.
-  if (state.version !== 1 || state.config !== signature) return { snapshot: () => ({ accounts: [], observed: null, refreshing: false, error: "configuration" }) }
+  if (state.version !== stateVersion || state.config !== signature) return { snapshot: () => ({ accounts: [], observed: null, refreshing: false, error: "configuration" }) }
   const s = state
   async function request(path: "auth-files" | "api-call", key: string, body?: unknown): Promise<unknown> {
     const now = Date.now()

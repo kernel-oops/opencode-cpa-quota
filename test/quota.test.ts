@@ -9,7 +9,7 @@ import { rpc } from "../src/rpc.ts"
 const root = resolve(import.meta.dir, "../.fixture")
 const keyFile = root + "/management-key"
 const symbol = Symbol.for("opencode-cpa-quota/server-state")
-const globals = globalThis as typeof globalThis & { [symbol]?: { flight?: Promise<void> } }
+const globals = globalThis as typeof globalThis & { [symbol]?: { version: number; config: string; flight?: Promise<void> } }
 const now = 1792854000
 let clock = now * 1000
 let server: ReturnType<typeof Bun.serve> | undefined
@@ -166,6 +166,20 @@ test("RPC shape has required strict input/output and top-level events", () => {
   expect(rpc.methods.snapshot.input.additionalProperties).toBe(false)
   expect(rpc.methods.snapshot.output.additionalProperties).toBe(false)
   expect(rpc.methods.snapshot.output.required).toContain("accounts")
+})
+test("incompatible refresh owners cannot share or replace each other's request budget", async () => {
+  let calls=0
+  const config=start(()=>{calls++;return Response.json({files:[]})})
+  const legacy = {version:1,config:hash(JSON.stringify(config)),accounts:[],next:0}
+  globals[symbol] = legacy
+  expect(shared(config).snapshot()).toEqual({accounts:[],observed:null,refreshing:false,error:"configuration"})
+  await settle()
+  expect(globals[symbol]).toBe(legacy)
+  expect(calls).toBe(0)
+  delete globals[symbol]
+  shared(config)
+  // v0.1.0 checks this same symbol and only accepts version 1.
+  expect(globals[symbol]).toMatchObject({version:2,config:legacy.config})
 })
 test("conflicting options fail closed without creating another owner", async () => {
   let calls=0

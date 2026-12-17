@@ -15,8 +15,9 @@ the display updates without asking OpenCode to retry anything.
 - For each account: provider, a short label from the auth file's e-mail (first
   two letters of the local part and of the domain, e.g. `fi@ex`, with `·` and a
   key prefix added if two accounts of one provider clash), status, cooling/retry
-  time and the number of model cooldowns. Without a usable e-mail the label is
-  the short pseudonymous ID (`#` plus the shortest unique SHA-256 prefix of
+  time and the number of model cooldowns. If the address is missing, unusable
+  or short enough that the label would show it in full, the plugin uses a
+  short pseudonymous ID (`#` plus the shortest unique SHA-256 prefix of
   CLIProxy's `auth_index`, at least four characters).
 - Quota bars per window (for example **5 hour**, **7 day**, **7 day Opus**), with
   the percentage **remaining** and the time until reset. Expired windows are
@@ -51,6 +52,10 @@ The sidebar header toggles with a click, Enter/Space, Left/Right, or the
   from v8.0.23 to v8.0.47. Other versions may work but are not tested.
 
 ## Configuration
+
+**Restart the OpenCode server when upgrading from v0.1.0.** The two versions
+track request limits differently. If one version is already running, the
+other shows `CPA configuration error` rather than resetting those limits.
 
 Add the package to the **server's** `opencode.json(c)`. The terminal UI loads the
 plugin's `./tui` part automatically, including when it attaches to a remote server.

@@ -12,6 +12,16 @@ test("email label: normal, malformed and missing", () => {
   for (const bad of [undefined, 42, "", "no-at-sign", "a@b@c", "a b@c.d", "@x.com", "x@", "..@--", "é@ü", "x".repeat(250) + "@a.bc"]) expect(emailLabel(bad)).toBeUndefined()
 })
 
+test("a short address never becomes its own label, even in a different case", () => {
+  for (const email of ["ab@cd", "Ab@CD", "A@b", "a@BC", "AB@c"]) {
+    expect(emailLabel(email)).toBeUndefined()
+    const view = inventory({ files:[file("0000000000000001",email)] },1_800_000_000).accounts[0]!.view
+    expect(view.label).toBe(`#${view.id}`)
+    expect(JSON.stringify(view).toLowerCase()).not.toContain(email.toLowerCase())
+  }
+  expect(emailLabel("Ab@Cde")).toBe("ab@cd")
+})
+
 test("labels replace #id, fall back to it and disambiguate clashes per provider", () => {
   const [a, b, c, d, e] = labels([
     file("0000000000000001", "fixture@example.invalid"),
