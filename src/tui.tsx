@@ -2,7 +2,7 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { createSignal, For, Show } from "solid-js"
 import { RGBA, type BoxRenderable } from "@opentui/core"
-import { accountName, accountWarnings, compact, quotaBar, resets, visibleWindows, windowLabel } from "./display.ts"
+import { accountName, accountWarnings, compact, quotaBar, resets, usageSources, visibleWindows, windowLabel } from "./display.ts"
 import { rpc, type Snapshot } from "./rpc.ts"
 
 export default Plugin.define({
@@ -69,7 +69,7 @@ export default Plugin.define({
         <For each={snapshot()?.accounts ?? []}>{account => {
           const windows = () => visibleWindows(account,now())
           const reset = () => resets(windows(),now())
-          const warnings = () => accountWarnings(account,now(),unavailable())
+          const warnings = () => accountWarnings(account,now(),unavailable() || !!snapshot()?.error)
           return <box flexDirection="column" minWidth={0} width="100%" marginTop={1}>
             <text fg={theme.text.base} wrapMode="word"><b>{accountName(account)}</b><span style={{fg:theme.text.muted}}>{reset() ? `, resets in ${reset()}` : ""}</span></text>
             <For each={windows()}>{window => {
@@ -80,7 +80,8 @@ export default Plugin.define({
                 <text fg={theme.text.feedback[bar().tone].base} width={4} flexShrink={0} wrapMode="none">{`${bar().percent}%`.padStart(4)}</text>
               </box>
             }}</For>
-            <Show when={!windows().length}><text fg={theme.text.muted}>Awaiting quota update</text></Show>
+            <For each={usageSources(windows(),now())}>{source => <text fg={theme.text.muted} wrapMode="word">{source}</text>}</For>
+            <Show when={!windows().length && account.status !== "disabled"}><text fg={theme.text.muted}>Awaiting quota update</text></Show>
             <For each={warnings()}>{warning => <text fg={account.activeError === "credentials" ? theme.text.feedback.error.base : theme.text.feedback.warning.base} wrapMode="word">{warning}</text>}</For>
           </box>
         }}</For>

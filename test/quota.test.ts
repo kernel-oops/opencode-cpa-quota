@@ -96,7 +96,7 @@ test("many callers share inventory/active reads and reload evaluation retains th
     const body = await request.json()
     expect(body.method).toBe("GET")
     expect(body.header.Authorization).toBe("Bearer $TOKEN$")
-    expect(body.header["User-Agent"]).toBe("opencode-cpa-quota/0.1.0")
+    expect(body.header["User-Agent"]).toBe("opencode-cpa-quota/0.2.0")
     return Response.json({status_code:200,header:{},body:JSON.stringify(body.url.includes("anthropic") ? usage : {rate_limit:{primary_window:{used_percent:30}}})})
   })
   const owners=Array.from({length:20},()=>shared(config))
@@ -278,7 +278,7 @@ test("expired passive windows do not produce bars, resets or vague footer warnin
   expect(compact(snapshot,now)).toContain("Usage authentication failed")
   expect(accountWarnings(account,now)).toContain("Last known quota · 0m old")
   account.activeError=null;account.cooling=true;account.retry=now+60
-  expect(compact(snapshot,now)).toContain("Cooling")
+  expect(compact(snapshot,now)).toContain("CLIProxy cooldown 1m")
 })
 test("prototype-like upstream provider/window names remain unknown string labels", () => {
   const names=["constructor","__proto__","toString","valueOf","hasOwnProperty"]

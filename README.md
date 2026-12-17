@@ -4,15 +4,16 @@ An OpenCode 2.2 plugin that shows [CLIProxyAPI](https://github.com/router-for-me
 (CLIProxy, CPA) account quota in the terminal UI: a **CPA accounts** section in the
 session sidebar and a one-line summary in the prompt footer.
 
-It is read-only. It never resets quotas, refreshes tokens, spends tokens on
-inference or changes CLIProxy configuration.
+The plugin is read-only. It never resets quotas, refreshes tokens, sends
+inference requests or changes CLIProxy configuration. When a cooldown clears,
+the display updates without asking OpenCode to retry anything.
 
 ## What it shows
 
 - Every account in CLIProxy's `auth-files` inventory, including disabled
   accounts, unknown providers and accounts with no quota observations yet.
 - For each account: provider, a short label from the auth file's e-mail (first
-  two letters of the local part and of the domain, e.g. `ma@ke`, with `·` and a
+  two letters of the local part and of the domain, e.g. `fi@ex`, with `·` and a
   key prefix added if two accounts of one provider clash), status, cooling/retry
   time and the number of model cooldowns. Without a usable e-mail the label is
   the short pseudonymous ID (`#` plus the shortest unique SHA-256 prefix of
@@ -20,8 +21,14 @@ inference or changes CLIProxy configuration.
 - Quota bars per window (for example **5 hour**, **7 day**, **7 day Opus**), with
   the percentage **remaining** and the time until reset. Expired windows are
   hidden rather than shown as full.
-- Warnings for disabled, cooling, erroring or unauthenticated accounts, and the
-  age of last-known data when a refresh has failed.
+- The source and age of each reading. **Provider usage** comes from a direct
+  usage check via CLIProxy. **Proxy headers** come from the last upstream
+  response, which may have been a rejection.
+- CLIProxy's cooldown deadline, separate from provider resets. A `(stale?)`
+  hint means one successful usage check less than ten minutes ago showed both
+  main windows and less than 100% usage in every visible window. It doesn't
+  guarantee that a model is available or trigger a retry.
+- Warnings for disabled accounts, authentication errors and failed refreshes.
 - The footer shows the account count, or the most important warning.
 
 Claude and Codex accounts get active usage reads (below). Other providers show
@@ -86,7 +93,7 @@ terminal UI, written to disk or logged; the plugin does not log at all.
 ## CLIProxy endpoints used
 
 All requests go to the configured origin with `Authorization: Bearer <management key>`
-and `User-Agent: opencode-cpa-quota/0.1.0`.
+and `User-Agent: opencode-cpa-quota/0.2.0`.
 
 | Request | Purpose | Limits |
 | --- | --- | --- |
@@ -107,10 +114,19 @@ fields are ignored and a malformed window does not discard valid ones.
 - Nothing is requested until a terminal asks for a snapshot. One refresh owner is
   shared by every project in the server process. Projects configured with
   different options get `configuration` instead of a second request stream.
+  Restart the server to change the origin, key path or environment key.
+  Rotating the contents of the same key file needs no restart.
 - The terminal polls every 60 s, plus a few short follow-ups while a refresh is
   running, and stops polling when the plugin unloads.
-- Inventory failures back off 1–15 minutes, per-account failures 5–60 minutes.
+- Active usage checks continue during a CLIProxy cooldown within the usual
+  limits. Disabled accounts get no active checks.
+- Inventory failures back off for 1 to 15 minutes and per-account failures
+  for 5 to 60 minutes.
   `Retry-After` is honoured within those bounds.
+- If an index disappears or changes owner, the plugin discards its cached
+  readings and errors but keeps the next permitted request time. A provider
+  `401` or `403` delays checks for an hour. Only a later `last_refresh` on the
+  same account can shorten the delay, never below five minutes.
 - A management `401` or `403` stops the batch and the plugin will not retry the
   same key. CLIProxy can also answer `403` for a banned client, so after fixing a
   ban without changing the key, restart OpenCode.
@@ -132,7 +148,7 @@ pseudonyms, not a strong anonymity guarantee.
 npm install --ignore-scripts
 npm test                      # unit tests with loopback HTTP fixtures and dummy keys
 npm run typecheck             # against @opencode/plugin 2.2.0
-npm run test:tui              # renders the sidebar at 24 and 80 columns
+npm run test:tui              # renders the sidebar at 24 and 80 columns and the footer at 80
 ```
 
 Run these with a clean environment (`env -i HOME="$HOME" PATH="$PATH" …`) if your

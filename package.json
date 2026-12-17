@@ -1,6 +1,6 @@
 {
   "name": "@kerneloops/opencode-cpa-quota",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "CLIProxyAPI (CLIProxy/CPA) account quota display for the OpenCode 2.2 terminal UI",
   "type": "module",
   "exports": { ".": "./src/index.ts", "./tui": "./src/tui.tsx", "./rpc": "./src/rpc.ts" },

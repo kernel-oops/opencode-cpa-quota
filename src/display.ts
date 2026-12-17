@@ -32,13 +32,33 @@ export function quotaBar(remaining: number, width: number) {
   const cells = Math.max(1, Math.floor(width)), filled = Math.round(percent*cells/100)
   return { percent, fill: "▒".repeat(filled), track: "▒".repeat(cells-filled), tone: remaining <= 10 ? "error" as const : remaining < 20 ? "warning" as const : "success" as const }
 }
-export function accountWarnings(a: Account, now: number, connectionUnavailable = false): string[] {
+export function usageSources(windows: Window[], now: number) {
+  const groups = new Map<string, string[]>()
+  for (const w of windows) {
+    const age = Math.max(0, Math.floor((now-w.observed)/60))
+    const source = `${w.source === "active" ? "provider usage" : "proxy headers"} · ${age}m ago`
+    const names = groups.get(source) ?? []
+    names.push(windowLabel(w))
+    groups.set(source, names)
+  }
+  return [...groups].map(([source,names]) => groups.size === 1 ? source : `${names.join(", ")}: ${source}`)
+}
+function possiblyStale(a: Account, windows: Window[], now: number) {
+  const required = a.provider === "claude" ? ["five_hour", "seven_day"] : ["primary", "secondary"]
+  // Never stitch partial reads or proxy observations into evidence of spare capacity.
+  return !a.activeError && required.every(name => windows.some(w => w.name === name)) &&
+    windows.every(w => w.source === "active" && w.observed === windows[0]!.observed && w.observed <= now && now-w.observed < 600 && w.used < 100)
+}
+export function accountWarnings(a: Account, now: number, connectionUnavailable = false, short = false): string[] {
   const warnings: string[] = [], windows = visibleWindows(a,now)
   if (a.status === "disabled") warnings.push("Disabled")
-  else if (a.cooling && a.retry && a.retry > now) warnings.push(`Cooling · retry in ${countdown(a.retry,now)}`)
-  else if (a.unavailable) warnings.push("Account unavailable")
+  else if (a.cooling && a.retry && a.retry > now) {
+    const until = short ? countdown(a.retry,now) : `until ${new Date(a.retry*1000).toLocaleString("en-GB",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})}`
+    warnings.push(`CLIProxy cooldown ${until}${!connectionUnavailable && possiblyStale(a,windows,now) ? " (stale?)" : ""}`)
+  }
+  else if (a.unavailable) warnings.push("CLIProxy account unavailable")
   else if (a.status !== "active") warnings.push(a.status === "error" ? "Account error" : a.status === "pending" ? "Account pending" : "Status unknown")
-  if (a.modelCooldowns) warnings.push(`${a.modelCooldowns} model cooldowns`)
+  if (a.modelCooldowns) warnings.push(`CLIProxy: ${a.modelCooldowns} model cooldowns`)
   if (a.activeError && a.activeError !== "unavailable") warnings.push(usageErrors.get(a.activeError) ?? "Usage refresh failed")
   else if (a.activeError === "unavailable" && !windows.length) warnings.push("Active usage unavailable")
   if (windows.length && (connectionUnavailable || a.activeError && a.activeError !== "unavailable" || windows.some(w => now-w.observed > 600))) {
@@ -51,7 +71,7 @@ export function compact(s: Snapshot | undefined, now: number): string {
   if (!s) return "CPA unavailable"
   if (s.error) return `CPA ${managementErrors.get(s.error) ?? "management unavailable"}`
   for (const a of s.accounts) {
-    const warning = accountWarnings(a,now).find(w => !w.startsWith("Last known") && w !== "Active usage unavailable")
+    const warning = accountWarnings(a,now,false,true).find(w => !w.startsWith("Last known") && w !== "Active usage unavailable")
     if (warning) return `CPA ${accountName(a)} · ${warning}`
   }
   const windows = s.accounts.flatMap(a=>visibleWindows(a,now))

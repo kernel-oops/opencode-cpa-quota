@@ -47,12 +47,12 @@ export async function jsonBounded(response: Response, limit: number): Promise<un
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
   return JSON.parse(Buffer.concat(chunks).toString("utf8"))
 }
-type Entry = InventoryAccount & { due: number; failures: number }
-type State = { version: 1; config: string; accounts: Entry[]; observed: number | null; next: number; managementDue: number; failures: number; rejected?: string; error: Snapshot["error"]; flight?: Promise<void> }
+type Entry = InventoryAccount & { due: number; failures: number; attempted?: number; credentialFailedAt?: number }
+type State = { version: 1; config: string; accounts: Entry[]; deferred?: Map<string,number>; observed: number | null; next: number; managementDue: number; failures: number; rejected?: string; error: Snapshot["error"]; flight?: Promise<void> }
 const singleton = Symbol.for("opencode-cpa-quota/server-state")
 type Globals = typeof globalThis & { [singleton]?: State }
 const minute = 60_000
-const USER_AGENT = "opencode-cpa-quota/0.1.0"
+const USER_AGENT = "opencode-cpa-quota/0.2.0"
 function retryAfter(value: unknown, now: number, min: number, max: number): number {
   const scalar = Array.isArray(value) ? value[0] : value
   if (typeof scalar !== "string" || scalar.length > 128) return min
@@ -110,16 +110,25 @@ export function shared(config: Options): { snapshot(): Snapshot } {
       let parsed: ReturnType<typeof inventory>
       try { parsed = inventory(raw, Date.now()/1000) } catch { throw new Failure("invalid-response") }
       const old = new Map(s.accounts.map(a => [a.key, a]))
+      // Retain only unexpired deadlines across absences, never account data. At most four new timers/minute for an hour.
+      const deferred = s.deferred ??= new Map<string,number>()
+      for (const [key,until] of deferred) if (until <= start) deferred.delete(key)
+      for (const a of s.accounts) if (a.index && a.due > start) deferred.set(a.key,a.due)
       s.accounts = parsed.accounts.map(account => {
         const candidate = account.index ? old.get(account.key) : undefined
-        const prev = candidate?.view.provider === account.view.provider ? candidate : undefined
-        // A changed status or credential stamp (re-login) voids a latched read error and makes the account due now.
-        const changed = !!prev && prev.stamp !== account.stamp && prev.view.activeError !== null
+        const prev = candidate?.identity === account.identity ? candidate : undefined
+        let due = prev?.due ?? deferred.get(account.key) ?? start
+        deferred.delete(account.key)
+        // A refresh during the rejected request is not evidence of recovery.
+        const refreshed = account.refreshed
+        const changed = prev?.credentialFailedAt !== undefined && prev.attempted !== undefined && refreshed !== null &&
+          refreshed > (prev.refreshed ?? 0) && refreshed*1000 > prev.credentialFailedAt && refreshed*1000 <= start
+        if (changed) due = prev.attempted! + 5 * minute
         if (prev) {
           account.view.windows = mergeWindows(prev.view.windows, account.view.windows)
-          account.view.activeError = changed ? null : prev.view.activeError
+          account.view.activeError = prev.view.activeError
         }
-        return { ...account, due: prev && !changed ? prev.due : start, failures: prev && !changed ? prev.failures : 0 }
+        return { ...account, attempted: prev?.attempted, credentialFailedAt: changed ? undefined : prev?.credentialFailedAt, due, failures: prev && !changed ? prev.failures : 0 }
       })
       s.observed = Date.now()/1000; s.failures = 0; s.error = parsed.truncated ? "truncated" : null
     } catch (cause) {
@@ -130,10 +139,12 @@ export function shared(config: Options): { snapshot(): Snapshot } {
       return
     }
     // At most four sequential reads per refresh; oldest due first prevents new accounts starving old ones.
-    const due = s.accounts.filter(a => a.index && a.view.status !== "disabled" && !a.view.cooling && ["claude", "codex"].includes(a.view.provider) && a.due <= Date.now()).sort((a,b) => a.due - b.due).slice(0,4)
+    const due = s.accounts.filter(a => a.index && a.view.status !== "disabled" && ["claude", "codex"].includes(a.view.provider) && a.due <= Date.now()).sort((a,b) => a.due - b.due).slice(0,4)
     for (const account of due) {
       if (s.rejected || Date.now() < s.managementDue) break
-      account.due = Date.now() + 5 * minute
+      account.attempted = Date.now()
+      account.credentialFailedAt = undefined
+      account.due = account.attempted + 5 * minute
       const provider = account.view.provider
       if (provider === "codex" && !account.accountID) { account.view.activeError = "unavailable"; continue }
       const header: Record<string,string> = { Authorization: "Bearer $TOKEN$", "User-Agent": USER_AGENT }
@@ -154,7 +165,9 @@ export function shared(config: Options): { snapshot(): Snapshot } {
         account.failures++
         const f = cause instanceof Failure ? cause : new Failure("invalid-response")
         account.view.activeError = f.status === 401 || f.status === 403 ? "credentials" : f.status === 429 ? "rate-limited" : "failed"
-        account.due = Date.now() + ((!s.rejected && (f.status === 401 || f.status === 403)) ? 60*minute : Math.max(f.delay, Math.min(60*minute, 5*minute * 2 ** Math.min(4,account.failures - 1))))
+        const failedAt = Date.now()
+        if (!s.rejected && (f.status === 401 || f.status === 403)) account.credentialFailedAt = failedAt
+        account.due = failedAt + (account.credentialFailedAt !== undefined ? 60*minute : Math.max(f.delay, Math.min(60*minute, 5*minute * 2 ** Math.min(4,account.failures - 1))))
         if (s.rejected || Date.now() < s.managementDue) { s.error = f.code; break }
       }
     }
